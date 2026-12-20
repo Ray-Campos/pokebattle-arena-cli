@@ -18,6 +18,11 @@ javac -d out src/Main.java src/api/*.java src/modelo/*.java src/jogo/*.java src/
 java -cp out Main
 ```
 
+## Vai usar o código como referência para seu trabalho?
+
+O arquivo `repomix-output.xml` contém a todo o código combinado e formatado do projeto, no formato ideal para uso em LLMs.
+Apenas faça o upload do arquivo na sua LLM e seja feliz, não precisa copiar e colar o código inteiro no prompt.
+
 ## Organização dos pacotes
 
 | Pacote / Arquivo | Responsabilidade                                                                                                                            |
