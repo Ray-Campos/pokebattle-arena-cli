@@ -77,7 +77,7 @@ MENU ──► SELECAO ──► BATALHA ──┬──► SELECAO (nova partid
 4. **Fim de partida**
    Mostra o vencedor e deixa escolher entre montar novos times (`SELECAO`), voltar ao `MENU` ou encerrar (`SAIR`).
 
-> **Por que fazer assim?** o loop principal só controla *em que tela o jogo está*, e cada turno é apenas *ler ação → atualizar estado → verificar se acabou → passar a vez*. Se você seguir essa ideia separando as regras do jogo da parte que imprime no terminal, fica muito fácil trocar a fonte dos dados (API vs. lista fixa) ou mudar a interface depois sem reescrever a batalha.
+> **Por que fazer assim?** O loop principal só controla *em que tela o jogo está*, e cada turno é apenas *ler ação → atualizar estado → verificar se acabou → passar a vez*. Se você seguir essa ideia separando as regras do jogo da parte que imprime no terminal, fica muito fácil trocar a fonte dos dados (API vs. lista fixa) ou mudar a interface depois sem reescrever a batalha (e você ainda ganha uns pontinhos).
 
 ## Observações sobre nomes na PokeAPI
 
