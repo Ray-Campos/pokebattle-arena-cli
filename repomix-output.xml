@@ -1,0 +1,931 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+src/
+  api/
+    ServicoPokeApi.java
+  console/
+    JogoConsole.java
+    LeitorEntrada.java
+  jogo/
+    EstadoJogo.java
+    GerenciadorBatalha.java
+  modelo/
+    DadosPokemon.java
+    Pokemon.java
+    Treinador.java
+  Main.java
+.gitignore
+PokeBattle-CLI.iml
+README.md
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="src/api/ServicoPokeApi.java">
+package api;
+
+import modelo.DadosPokemon;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class ServicoPokeApi {
+
+    private static final String URL_BASE = "https://pokeapi.co/api/v2/pokemon/";
+    private final HttpClient cliente = HttpClient.newHttpClient();
+
+    // Retorna null em caso de nome inexistente, erro de rede ou resposta inesperada.
+    public DadosPokemon buscarPokemon(String nome) {
+        if (nome == null) {
+            return null;
+        }
+        String nomeLimpo = nome.trim().toLowerCase().replace(" ", "-");
+        if (nomeLimpo.isEmpty()) {
+            return null;
+        }
+
+        try {
+            HttpRequest requisicao = HttpRequest.newBuilder()
+                    .uri(URI.create(URL_BASE + nomeLimpo))
+                    .GET()
+                    .build();
+
+            HttpResponse<String> resposta = cliente.send(requisicao, HttpResponse.BodyHandlers.ofString());
+
+            if (resposta.statusCode() != 200) {
+                return null;
+            }
+
+            String json = resposta.body();
+
+            return new DadosPokemon(
+                    extrairId(json),
+                    nomeLimpo,
+                    extrairTipo(json),
+                    extrairAtributo(json, "hp"),
+                    extrairAtributo(json, "attack"),
+                    extrairAtributo(json, "defense"),
+                    extrairAtributo(json, "speed")
+            );
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private int extrairId(String json) {
+        String chave = "\"id\":";
+        int pos = json.indexOf(chave);
+        if (pos == -1) {
+            return -1;
+        }
+        int inicio = pos + chave.length();
+        int fim = json.indexOf(',', inicio);
+        return Integer.parseInt(json.substring(inicio, fim).trim());
+    }
+
+    // O JSON compacto da PokeAPI traz "base_stat" antes de "stat":{"name":...}.
+    private int extrairAtributo(String json, String nomeAtributo) {
+        int posStats = json.indexOf("\"stats\":[");
+        int posNome = json.indexOf("\"name\":\"" + nomeAtributo + "\"", posStats);
+        if (posStats == -1 || posNome == -1) {
+            return 0;
+        }
+        String chave = "\"base_stat\":";
+        int inicio = json.lastIndexOf(chave, posNome) + chave.length();
+        int fim = json.indexOf(',', inicio);
+        return Integer.parseInt(json.substring(inicio, fim).trim());
+    }
+
+    private String extrairTipo(String json) {
+        int posTypes = json.indexOf("\"types\":[");
+        int posSlotUm = json.indexOf("\"slot\":1", posTypes);
+        if (posTypes == -1 || posSlotUm == -1) {
+            return "desconhecido";
+        }
+        String chave = "\"name\":\"";
+        int inicio = json.indexOf(chave, posSlotUm) + chave.length();
+        int fim = json.indexOf('"', inicio);
+        return json.substring(inicio, fim);
+    }
+}
+</file>
+
+<file path="src/console/JogoConsole.java">
+package console;
+
+import api.ServicoPokeApi;
+import jogo.EstadoJogo;
+import jogo.GerenciadorBatalha;
+import modelo.DadosPokemon;
+import modelo.Pokemon;
+import modelo.Treinador;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class JogoConsole {
+
+    private static final int TAMANHO_EQUIPE = 2;
+    private static final int LARGURA_BARRA_HP = 16;
+
+    private final ServicoPokeApi servicoApi;
+    private final LeitorEntrada leitor;
+    private EstadoJogo estado = EstadoJogo.MENU;
+    private GerenciadorBatalha batalha;
+
+    public JogoConsole(ServicoPokeApi servicoApi, LeitorEntrada leitor) {
+        this.servicoApi = servicoApi;
+        this.leitor = leitor;
+    }
+
+    public void iniciar() {
+        while (estado != EstadoJogo.SAIR) {
+            switch (estado) {
+                case MENU:
+                    executarMenu();
+                    break;
+                case SELECAO:
+                    executarSelecao();
+                    break;
+                case BATALHA:
+                    executarBatalha();
+                    break;
+                case SAIR:
+                    break;
+            }
+        }
+        System.out.println("Ate mais!");
+    }
+
+    private void executarMenu() {
+        System.out.println();
+        System.out.println("=== PokeBattle Arena (CLI) ===");
+        System.out.println("1) Iniciar Batalha");
+        System.out.println("2) Sair");
+
+        String opcao = leitor.lerOpcao("Escolha uma opcao: ", "1", "2");
+        if (opcao.equals("1")) {
+            estado = EstadoJogo.SELECAO;
+        } else {
+            estado = EstadoJogo.SAIR;
+        }
+    }
+
+    private void executarSelecao() {
+        System.out.println();
+        System.out.println("=== Selecao de Equipes (" + TAMANHO_EQUIPE + " Pokemons por jogador) ===");
+        System.out.println("Digite o nome de um Pokemon (ex: pikachu) ou 'voltar' para o menu.");
+
+        List<Pokemon> equipe1 = montarEquipe("Jogador 1");
+        if (equipe1 == null) {
+            estado = EstadoJogo.MENU;
+            return;
+        }
+
+        List<Pokemon> equipe2 = montarEquipe("Jogador 2");
+        if (equipe2 == null) {
+            estado = EstadoJogo.MENU;
+            return;
+        }
+
+        Treinador jogador1 = new Treinador("Jogador 1", equipe1);
+        Treinador jogador2 = new Treinador("Jogador 2", equipe2);
+
+        System.out.println();
+        exibirResumoEquipe(jogador1);
+        exibirResumoEquipe(jogador2);
+
+        batalha = new GerenciadorBatalha(jogador1, jogador2);
+        estado = EstadoJogo.BATALHA;
+    }
+
+    private List<Pokemon> montarEquipe(String nomeTreinador) {
+        List<Pokemon> equipe = new ArrayList<>();
+        System.out.println();
+        System.out.println("--- " + nomeTreinador + " ---");
+
+        for (int i = 1; i <= TAMANHO_EQUIPE; i++) {
+            Pokemon pokemon = buscarPokemonComNovaTentativa(nomeTreinador + " - Pokemon " + i + ": ");
+            if (pokemon == null) {
+                return null;
+            }
+            equipe.add(pokemon);
+        }
+        return equipe;
+    }
+
+    private Pokemon buscarPokemonComNovaTentativa(String mensagem) {
+        while (true) {
+            String nome = leitor.lerNomePokemon(mensagem);
+            if (nome.equals("voltar")) {
+                return null;
+            }
+
+            System.out.println("Buscando '" + nome + "' na PokeAPI...");
+            DadosPokemon dados = servicoApi.buscarPokemon(nome);
+
+            if (dados == null) {
+                System.out.println("Nao foi possivel encontrar esse Pokemon. Verifique o nome ou sua internet.");
+                continue;
+            }
+
+            Pokemon pokemon = new Pokemon(dados);
+            System.out.println("Carregado: #" + pokemon.getId() + " " + pokemon.getNome()
+                    + " [" + pokemon.getTipo() + "] (HP " + pokemon.getHpMaximo()
+                    + ", ATQ " + pokemon.getAtaque()
+                    + ", DEF " + pokemon.getDefesa()
+                    + ", VEL " + pokemon.getVelocidade() + ")");
+            return pokemon;
+        }
+    }
+
+    private void executarBatalha() {
+        if (batalha == null) {
+            estado = EstadoJogo.MENU;
+            return;
+        }
+
+        while (!batalha.terminou()) {
+            exibirStatusBatalha();
+            System.out.println(">> " + batalha.getUltimaMensagem());
+
+            Treinador atual = batalha.getJogadorAtual();
+            int indiceReserva = buscarIndiceReserva(atual);
+            String textoTroca = montarTextoTroca(atual, indiceReserva);
+
+            System.out.println();
+            System.out.println("Turno de " + atual.getNome() + " (" + atual.getPokemonAtivo().getNome() + ")");
+            System.out.println("1) Atacar");
+            System.out.println("2) " + textoTroca);
+            System.out.println("3) Trocar Equipes");
+            System.out.println("4) Menu Principal");
+
+            String opcao = leitor.lerOpcao("Acao: ", "1", "2", "3", "4");
+            switch (opcao) {
+                case "1":
+                    batalha.executarAtaque();
+                    break;
+                case "2":
+                    if (indiceReserva == -1 || !batalha.executarTroca(indiceReserva)) {
+                        System.out.println("Nao e possivel trocar agora: nenhum Pokemon vivo na reserva.");
+                    }
+                    break;
+                case "3":
+                    estado = EstadoJogo.SELECAO;
+                    return;
+                case "4":
+                    estado = EstadoJogo.MENU;
+                    return;
+            }
+        }
+
+        exibirStatusBatalha();
+        System.out.println(">> " + batalha.getUltimaMensagem());
+        System.out.println();
+        System.out.println("=== Fim de Batalha - Vencedor: " + batalha.getVencedor().getNome() + " ===");
+        System.out.println("1) Trocar Equipes");
+        System.out.println("2) Menu Principal");
+        System.out.println("3) Sair");
+
+        String posOpcao = leitor.lerOpcao("Escolha uma opcao: ", "1", "2", "3");
+        switch (posOpcao) {
+            case "1":
+                estado = EstadoJogo.SELECAO;
+                break;
+            case "2":
+                estado = EstadoJogo.MENU;
+                break;
+            default:
+                estado = EstadoJogo.SAIR;
+                break;
+        }
+    }
+
+    private void exibirStatusBatalha() {
+        System.out.println();
+        System.out.println("--------------------------------");
+        exibirStatusTreinador(batalha.getJogador2());
+        exibirStatusTreinador(batalha.getJogador1());
+        System.out.println("--------------------------------");
+    }
+
+    private void exibirStatusTreinador(Treinador treinador) {
+        Pokemon ativo = treinador.getPokemonAtivo();
+        String marcadorTurno = (!batalha.terminou() && batalha.getJogadorAtual() == treinador)
+                ? " *"
+                : "";
+        int vivos = contarVivos(treinador.getEquipe());
+
+        System.out.println(treinador.getNome() + marcadorTurno
+                + " (Vivos: " + vivos + "/" + treinador.getEquipe().size() + ")");
+        System.out.println("  " + ativo.getNome() + " [" + ativo.getTipo() + "] "
+                + montarBarraHp(ativo) + " "
+                + ativo.getHpAtual() + "/" + ativo.getHpMaximo() + " HP");
+    }
+
+    private void exibirResumoEquipe(Treinador treinador) {
+        System.out.print("Equipe " + treinador.getNome() + ": ");
+        List<Pokemon> equipe = treinador.getEquipe();
+        for (int i = 0; i < equipe.size(); i++) {
+            Pokemon p = equipe.get(i);
+            System.out.print(p.getNome() + " [" + p.getTipo() + "]");
+            if (i < equipe.size() - 1) {
+                System.out.print(" | ");
+            }
+        }
+        System.out.println();
+    }
+
+    private String montarBarraHp(Pokemon pokemon) {
+        int preenchido = (int) Math.round(pokemon.getProporcaoHp() * LARGURA_BARRA_HP);
+        if (pokemon.getHpAtual() > 0 && preenchido == 0) {
+            preenchido = 1;
+        }
+        return "[" + "#".repeat(preenchido) + "-".repeat(LARGURA_BARRA_HP - preenchido) + "]";
+    }
+
+    private String montarTextoTroca(Treinador treinador, int indiceReserva) {
+        if (indiceReserva == -1) {
+            return "Trocar (Indisponivel)";
+        }
+        Pokemon reserva = treinador.getEquipe().get(indiceReserva);
+        if (reserva.estaDesmaiado()) {
+            return "Trocar para " + reserva.getNome() + " (Desmaiado)";
+        }
+        return "Trocar para " + reserva.getNome();
+    }
+
+    private int buscarIndiceReserva(Treinador treinador) {
+        List<Pokemon> equipe = treinador.getEquipe();
+        for (int i = 0; i < equipe.size(); i++) {
+            if (i != treinador.getIndiceAtivo()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int contarVivos(List<Pokemon> equipe) {
+        int vivos = 0;
+        for (Pokemon pokemon : equipe) {
+            if (!pokemon.estaDesmaiado()) {
+                vivos++;
+            }
+        }
+        return vivos;
+    }
+}
+</file>
+
+<file path="src/console/LeitorEntrada.java">
+package console;
+
+import java.util.Scanner;
+
+// Concentra leitura e validacao de entradas do terminal para manter JogoConsole limpo.
+public class LeitorEntrada {
+
+    private final Scanner scanner;
+
+    public LeitorEntrada(Scanner scanner) {
+        this.scanner = scanner;
+    }
+
+    public String lerTextoNaoVazio(String mensagem) {
+        while (true) {
+            System.out.print(mensagem);
+            String texto = scanner.nextLine().trim();
+            if (!texto.isEmpty()) {
+                return texto;
+            }
+            System.out.println("Entrada vazia. Tente novamente.");
+        }
+    }
+
+    // Ler opcoes como String evita NumberFormatException e bugs de quebra de linha do nextInt().
+    public String lerOpcao(String mensagem, String... opcoesValidas) {
+        while (true) {
+            System.out.print(mensagem);
+            String opcao = scanner.nextLine().trim();
+
+            for (String valida : opcoesValidas) {
+                if (opcao.equals(valida)) {
+                    return opcao;
+                }
+            }
+            System.out.println("Opcao invalida. Digite: " + String.join(", ", opcoesValidas));
+        }
+    }
+
+    public String lerNomePokemon(String mensagem) {
+        while (true) {
+            String entrada = lerTextoNaoVazio(mensagem);
+            if (entrada.equalsIgnoreCase("voltar")) {
+                return "voltar";
+            }
+
+            String nomeFormatado = entrada.toLowerCase().replace(" ", "-");
+            if (nomeEhValido(nomeFormatado)) {
+                return nomeFormatado;
+            }
+            System.out.println("Use apenas letras, numeros, espacos ou hifen.");
+        }
+    }
+
+    private boolean nomeEhValido(String nome) {
+        for (int i = 0; i < nome.length(); i++) {
+            char c = nome.charAt(i);
+            boolean letra = (c >= 'a' && c <= 'z');
+            boolean numero = (c >= '0' && c <= '9');
+            if (!letra && !numero && c != '-') {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+</file>
+
+<file path="src/jogo/EstadoJogo.java">
+package jogo;
+
+public enum EstadoJogo {
+    MENU,
+    SELECAO,
+    BATALHA,
+    SAIR
+}
+</file>
+
+<file path="src/jogo/GerenciadorBatalha.java">
+package jogo;
+
+import modelo.Pokemon;
+import modelo.Treinador;
+
+public class GerenciadorBatalha {
+
+    private final Treinador jogador1;
+    private final Treinador jogador2;
+    private Treinador jogadorAtual;
+    private Treinador vencedor;
+    private String ultimaMensagem;
+
+    public GerenciadorBatalha(Treinador jogador1, Treinador jogador2) {
+        this.jogador1 = jogador1;
+        this.jogador2 = jogador2;
+
+        // O Pokemon inicial mais rapido comeca; em caso de empate, Jogador 1 inicia.
+        if (jogador2.getPokemonAtivo().getVelocidade() > jogador1.getPokemonAtivo().getVelocidade()) {
+            this.jogadorAtual = jogador2;
+        } else {
+            this.jogadorAtual = jogador1;
+        }
+        this.ultimaMensagem = jogadorAtual.getNome() + " comeca atacando!";
+    }
+
+    public void executarAtaque() {
+        if (terminou()) {
+            return;
+        }
+
+        Treinador oponente = getOponente();
+        Pokemon atacante = jogadorAtual.getPokemonAtivo();
+        Pokemon defensor = oponente.getPokemonAtivo();
+
+        int dano = Math.max(5, atacante.getAtaque() - defensor.getDefesa() / 2);
+        defensor.receberDano(dano);
+
+        String mensagem = atacante.getNome()
+                + " causou " + dano + " de dano em "
+                + defensor.getNome() + ".";
+
+        if (defensor.estaDesmaiado()) {
+            mensagem += " " + defensor.getNome() + " desmaiou!";
+            if (!oponente.temPokemonVivo()) {
+                vencedor = jogadorAtual;
+                mensagem += " " + vencedor.getNome() + " venceu!";
+                ultimaMensagem = mensagem;
+                return;
+            }
+            // Com equipes de 2, o Pokemon restante entra automaticamente.
+            oponente.trocarPara(oponente.buscarProximoVivo());
+            mensagem += " " + oponente.getNome()
+                    + " enviou " + oponente.getPokemonAtivo().getNome() + "!";
+        }
+
+        ultimaMensagem = mensagem;
+        passarTurno();
+    }
+
+    public boolean executarTroca(int indiceEquipe) {
+        if (terminou()) {
+            return false;
+        }
+        if (!jogadorAtual.trocarPara(indiceEquipe)) {
+            return false;
+        }
+
+        ultimaMensagem = jogadorAtual.getNome()
+                + " trocou para " + jogadorAtual.getPokemonAtivo().getNome() + "!";
+        passarTurno();
+        return true;
+    }
+
+    public Treinador getJogador1() {
+        return jogador1;
+    }
+
+    public Treinador getJogador2() {
+        return jogador2;
+    }
+
+    public Treinador getJogadorAtual() {
+        return jogadorAtual;
+    }
+
+    public Treinador getOponente() {
+        return (jogadorAtual == jogador1) ? jogador2 : jogador1;
+    }
+
+    public Treinador getVencedor() {
+        return vencedor;
+    }
+
+    public boolean terminou() {
+        return vencedor != null;
+    }
+
+    public String getUltimaMensagem() {
+        return ultimaMensagem;
+    }
+
+    private void passarTurno() {
+        jogadorAtual = getOponente();
+    }
+}
+</file>
+
+<file path="src/modelo/DadosPokemon.java">
+package modelo;
+
+// Fotografia imutavel dos dados brutos retornados pela PokeAPI.
+public class DadosPokemon {
+
+    private final int id;
+    private final String nome;
+    private final String tipo;
+    private final int hp;
+    private final int ataque;
+    private final int defesa;
+    private final int velocidade;
+
+    public DadosPokemon(int id, String nome, String tipo, int hp, int ataque, int defesa, int velocidade) {
+        this.id = id;
+        this.nome = nome;
+        this.tipo = tipo;
+        this.hp = hp;
+        this.ataque = ataque;
+        this.defesa = defesa;
+        this.velocidade = velocidade;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public String getNome() {
+        return nome;
+    }
+
+    public String getTipo() {
+        return tipo;
+    }
+
+    public int getHp() {
+        return hp;
+    }
+
+    public int getAtaque() {
+        return ataque;
+    }
+
+    public int getDefesa() {
+        return defesa;
+    }
+
+    public int getVelocidade() {
+        return velocidade;
+    }
+}
+</file>
+
+<file path="src/modelo/Pokemon.java">
+package modelo;
+
+// Representa um Pokemon em batalha, com HP mutavel separado de DadosPokemon.
+public class Pokemon {
+
+    private final int id;
+    private final String nome;
+    private final String tipo;
+    private final int hpMaximo;
+    private int hpAtual;
+    private final int ataque;
+    private final int defesa;
+    private final int velocidade;
+
+    public Pokemon(DadosPokemon dados) {
+        this.id = dados.getId();
+        this.nome = capitalizar(dados.getNome());
+        this.tipo = dados.getTipo();
+        this.hpMaximo = Math.max(1, dados.getHp());
+        this.hpAtual = this.hpMaximo;
+        this.ataque = dados.getAtaque();
+        this.defesa = dados.getDefesa();
+        this.velocidade = dados.getVelocidade();
+    }
+
+    public void receberDano(int dano) {
+        if (dano <= 0) {
+            return;
+        }
+        hpAtual = hpAtual - dano;
+        if (hpAtual < 0) {
+            hpAtual = 0;
+        }
+    }
+
+    public boolean estaDesmaiado() {
+        return hpAtual <= 0;
+    }
+
+    public double getProporcaoHp() {
+        return (double) hpAtual / hpMaximo;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public String getNome() {
+        return nome;
+    }
+
+    public String getTipo() {
+        return tipo;
+    }
+
+    public int getHpMaximo() {
+        return hpMaximo;
+    }
+
+    public int getHpAtual() {
+        return hpAtual;
+    }
+
+    public int getAtaque() {
+        return ataque;
+    }
+
+    public int getDefesa() {
+        return defesa;
+    }
+
+    public int getVelocidade() {
+        return velocidade;
+    }
+
+    private String capitalizar(String texto) {
+        if (texto == null || texto.isEmpty()) {
+            return "";
+        }
+        return Character.toUpperCase(texto.charAt(0)) + texto.substring(1);
+    }
+}
+</file>
+
+<file path="src/modelo/Treinador.java">
+package modelo;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+public class Treinador {
+
+    private final String nome;
+    private final List<Pokemon> equipe;
+    private int indiceAtivo = 0;
+
+    public Treinador(String nome, List<Pokemon> equipe) {
+        this.nome = nome;
+        this.equipe = new ArrayList<>(equipe);
+    }
+
+    public String getNome() {
+        return nome;
+    }
+
+    public List<Pokemon> getEquipe() {
+        return Collections.unmodifiableList(equipe);
+    }
+
+    public int getIndiceAtivo() {
+        return indiceAtivo;
+    }
+
+    public Pokemon getPokemonAtivo() {
+        return equipe.get(indiceAtivo);
+    }
+
+    public boolean trocarPara(int indice) {
+        if (indice < 0 || indice >= equipe.size() || indice == indiceAtivo) {
+            return false;
+        }
+        if (equipe.get(indice).estaDesmaiado()) {
+            return false;
+        }
+        indiceAtivo = indice;
+        return true;
+    }
+
+    public boolean temPokemonVivo() {
+        return buscarProximoVivo() != -1;
+    }
+
+    public int buscarProximoVivo() {
+        for (int i = 0; i < equipe.size(); i++) {
+            if (!equipe.get(i).estaDesmaiado()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}
+</file>
+
+<file path="src/Main.java">
+import api.ServicoPokeApi;
+import console.JogoConsole;
+import console.LeitorEntrada;
+
+import java.util.Scanner;
+
+public class Main {
+
+    public static void main(String[] args) {
+        try (Scanner scanner = new Scanner(System.in)) {
+            ServicoPokeApi servicoApi = new ServicoPokeApi();
+            LeitorEntrada leitor = new LeitorEntrada(scanner);
+            JogoConsole jogo = new JogoConsole(servicoApi, leitor);
+            jogo.iniciar();
+        }
+    }
+}
+</file>
+
+<file path=".gitignore">
+### IntelliJ IDEA ###
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+.kotlin
+
+### Eclipse ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+bin/
+!**/src/main/**/bin/
+!**/src/test/**/bin/
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### VS Code ###
+.vscode/
+
+### Mac OS ###
+.DS_Store
+</file>
+
+<file path="PokeBattle-CLI.iml">
+<?xml version="1.0" encoding="UTF-8"?>
+<module type="JAVA_MODULE" version="4">
+  <component name="NewModuleRootManager" inherit-compiler-output="true">
+    <exclude-output />
+    <content url="file://$MODULE_DIR$">
+      <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
+    </content>
+    <orderEntry type="inheritedJdk" />
+    <orderEntry type="sourceFolder" forTests="false" />
+  </component>
+</module>
+</file>
+
+<file path="README.md">
+# PokeBattle Arena (CLI)
+
+Exemplo simples de batalha Pokémon por turnos no terminal em Java puro, para demonstrar Programação Orientada a Objetos (POO) e consumo de API externa ([PokeAPI](https://pokeapi.co/)) sem bibliotecas externas, pois dependecies é um saco.
+
+## Requisitos
+
+* **Java 11 ou superior** 
+* Conexão com a internet para buscar os dados dos Pokémons
+
+## Como compilar e executar
+
+Apenas use Intelij IDEA ou Eclipse, ou compile manualmente pelo terminal tal qual um primata. 
+
+A partir da pasta raiz do projeto (onde fica a pasta `src/`):
+
+```bash
+javac -d out src/Main.java src/api/*.java src/modelo/*.java src/jogo/*.java src/console/*.java
+java -cp out Main
+```
+
+## Organização dos pacotes
+
+| Pacote / Arquivo | Responsabilidade                                                                                                                            |
+| :--- |:--------------------------------------------------------------------------------------------------------------------------------------------|
+| `src/Main.java` | É a main, ponto.                                                                                                                            |
+| `src/api/ServicoPokeApi.java` | Faz a requisição HTTP na PokeAPI e extrai os campos básicos do JSON utilizando `indexOf`/`substring`, se passar um vento isso aqui quebra   |
+| `src/modelo/DadosPokemon.java` | Guarda os dados brutos retornados pela API (sem alterar durante a batalha), poderia ser um record mas isso poderia complicar mais o código. |
+| `src/modelo/Pokemon.java` | Representa o Pokémon em combate, controlando `hpAtual`, dano e desmaio                                                                      |
+| `src/modelo/Treinador.java` | Gerencia a equipe do jogador, o Pokémon ativo e as trocas válidas                                                                           |
+| `src/jogo/EstadoJogo.java` | Enum com os estados do programa (`MENU`, `SELECAO`, `BATALHA`, `SAIR`)                                                                      |
+| `src/jogo/GerenciadorBatalha.java` | Controla turnos, cálculo de dano, desmaio automático e vitória                                                                              |
+| `src/console/LeitorEntrada.java` | Lê e valida entradas do teclado (texto vazio, opções de menu e nomes)                                                                       |
+| `src/console/JogoConsole.java` | Exibe menus, barra de HP e conduz o loop principal no terminal                                                                              |
+
+## Observações sobre nomes na PokeAPI
+
+* Nomes com espaço são convertidos automaticamente para hífen (ex.: `mr mime` vira `mr-mime`).
+* Alguns Pokémons com múltiplas formas exigem o sufixo da forma na API (ex.: `giratina-altered` em vez de `giratina`, `deoxys-normal` em vez de `deoxys`), evite usar algum deles já que é uma merda ler JSON com java (php clears).
+* Os tipos exibidos (`electric`, `fire`, `water`, etc.) vêm diretamente do inglês, conforme retornados pela API, se você quer ser dev aprenda inglês logo.
+
+## Sugestões de melhorias para o trabalho
+
+* Criar um modo contra o computador (IA simples).
+* Adicionar diferentes dificuldades de batalha (fácil, médio, difícil) com base em equipes de Pokémon pré selecionadas, já que o vencedor é definido por stat checking de ataque vs defesa.
+* Criar uma classe `Golpe` para que cada Pokémon tenha até 4 movimentos diferentes, já que a API possui essa informações.
+* Adicionar tabela de vantagem e desvantagem entre tipos.
+* Permitir equipes de 3 ou mais Pokémons, e deixar o jogador escolher quem entra após um desmaio.
+* Salvar o histórico da batalha em arquivo `.txt`.
+* Substituir apenas o pacote `console/` por uma interface gráfica em Swing ou JavaFX usando os sprites da PokeAPI.
+* Adicionar efeitos de status (paralisia, sono, queimadura, etc.) e itens (poção, antidoto, etc.).
+</file>
+
+</files>
